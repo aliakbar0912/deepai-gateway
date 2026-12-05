@@ -232,15 +232,16 @@ function normalizeMessages(messages) {
       const result = typeof message.content === 'string'
         ? message.content
         : textOfBlocks(message.content, 'tool_result.content');
-      normalized.push({ role: 'user', content: `Tool result for call ${id}:\\n${result}` });
+      normalized.push({ role: 'user', content: `Tool result for call ${id}:\n${result}` });
       continue;
     }
 
-    if (message.role !== 'user' && message.role !== 'assistant') {
-      throw new ApiError(400, 'invalid_request_error', 'Anthropic messages must have role "user" or "assistant".');
-    }
+    // Be tolerant of adapters that put system/developer/other non-assistant
+    // messages inside messages[]. Anthropic's wire format only has user/assistant;
+    // the top-level system prompt is handled separately by validateBody().
+    const role = role === 'assistant' ? 'assistant' : 'user';
     const content = message.content;
-    if (typeof content === 'string') { normalized.push({ role: message.role, content }); continue; }
+    if (typeof content === 'string') { normalized.push({ role, content }); continue; }
     if (!Array.isArray(content)) throw new ApiError(400, 'invalid_request_error', 'Message content must be a string or an array of blocks.');
     const text = [];
     const thinking = [];
@@ -252,14 +253,14 @@ function normalizeMessages(messages) {
         if (typeof block.text !== 'string') throw new ApiError(400, 'invalid_request_error', 'A text block needs a string `text`.');
         text.push(block.text);
       } else if (block.type === 'thinking') {
-        if (message.role !== 'assistant') throw new ApiError(400, 'invalid_request_error', '`thinking` is only allowed in an assistant message.');
+        if (role !== 'assistant') throw new ApiError(400, 'invalid_request_error', '`thinking` is only allowed in an assistant message.');
         if (typeof block.thinking !== 'string') throw new ApiError(400, 'invalid_request_error', 'A thinking block needs a string `thinking`.');
         if (block.thinking !== '') thinking.push(block.thinking);
       } else if (block.type === 'redacted_thinking') {
         // Opaque by design; there is no text to replay, and the upstream does not need it.
-        if (message.role !== 'assistant') throw new ApiError(400, 'invalid_request_error', '`redacted_thinking` is only allowed in an assistant message.');
+        if (role !== 'assistant') throw new ApiError(400, 'invalid_request_error', '`redacted_thinking` is only allowed in an assistant message.');
       } else if (block.type === 'tool_use') {
-        if (message.role !== 'assistant') throw new ApiError(400, 'invalid_request_error', '`tool_use` is only allowed in an assistant message.');
+        if (role !== 'assistant') throw new ApiError(400, 'invalid_request_error', '`tool_use` is only allowed in an assistant message.');
         const name = requireString(block.name, 'tool_use.name', 64);
         if (!TOOL_NAME.test(name)) throw new ApiError(400, 'invalid_request_error', 'A tool call has an invalid name.');
         calls.push({
@@ -268,22 +269,22 @@ function normalizeMessages(messages) {
           function: { name, arguments: JSON.stringify(block.input !== null && typeof block.input === 'object' ? block.input : {}) },
         });
       } else if (block.type === 'tool_result') {
-        if (message.role !== 'user') throw new ApiError(400, 'invalid_request_error', '`tool_result` is only allowed in a user message.');
+        if (role !== 'user') throw new ApiError(400, 'invalid_request_error', '`tool_result` is only allowed in a user message.');
         const id = requireString(block.tool_use_id, 'tool_result.tool_use_id', 200);
-        results.push(`Tool result for call ${id}:\\n${textOfBlocks(block.content, 'tool_result.content')}`);
+        results.push(`Tool result for call ${id}:\n${textOfBlocks(block.content, 'tool_result.content')}`);
       } else if (block.type === 'image' || block.type === 'document') {
         throw new ApiError(400, 'unsupported_content', 'Anthropic image and document blocks are not supported on this surface.');
       } else {
         throw new ApiError(400, 'unsupported_content', `Content type \`${String(block.type)}\` is not supported.`);
       }
     }
-    if (message.role === 'assistant') {
+    if (role === 'assistant') {
       const assistant = { role: 'assistant', content: text.join('') };
       if (thinking.length > 0) assistant.reasoning_content = thinking.join('');
       if (calls.length > 0) assistant.tool_calls = calls.slice(0, MAX_TOOL_CALLS);
       normalized.push(assistant);
     } else if (results.length > 0) {
-      const userContent = [...results, ...(text.length > 0 ? [text.join('')] : [])].join('\\n\\n');
+      const userContent = [...results, ...(text.length > 0 ? [text.join('')] : [])].join('\n\n');
       normalized.push({ role: 'user', content: userContent });
     } else {
       normalized.push({ role: 'user', content: text.join('') });
