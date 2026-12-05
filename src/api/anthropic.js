@@ -26,7 +26,7 @@ import { REQUEST_BODY_LIMIT } from '../limits.js';
 import { keyUsage, record } from '../usage.js';
 
 const MAX_MESSAGES = 400;
-const MAX_TOOLS = 2_000;
+const MAX_TOOLS = 128;
 const MAX_TOOL_CALLS = 640;
 const MAX_TOKENS = 131_072;
 const TOOL_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
