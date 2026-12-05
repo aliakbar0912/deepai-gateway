@@ -224,16 +224,15 @@ function normalizeMessages(messages) {
   for (const message of messages) {
     if (message === null || typeof message !== 'object') throw new ApiError(400, 'invalid_request_error', 'Every message must be an object.');
 
-    // Some Claude Code provider adapters send tool outputs as OpenAI-style
-    // { role: "tool", tool_call_id, content } messages even on the Anthropic
-    // Messages endpoint. Translate those into the OpenAI tool-result shape
-    // used by the upstream instead of rejecting the whole conversation.
+    // Some provider adapters send OpenAI-style tool messages to this Anthropic
+    // surface. DeepAI's upstream bridge rejects a top-level "tool" role, so
+    // preserve the call ID and result as ordinary user content instead.
     if (message.role === 'tool') {
       const id = requireString(message.tool_call_id ?? message.tool_use_id, 'tool_call_id', 200);
       const result = typeof message.content === 'string'
         ? message.content
         : textOfBlocks(message.content, 'tool_result.content');
-      normalized.push({ role: 'tool', tool_call_id: id, content: result });
+      normalized.push({ role: 'user', content: `Tool result for call ${id}:\\n${result}` });
       continue;
     }
 
@@ -271,7 +270,7 @@ function normalizeMessages(messages) {
       } else if (block.type === 'tool_result') {
         if (message.role !== 'user') throw new ApiError(400, 'invalid_request_error', '`tool_result` is only allowed in a user message.');
         const id = requireString(block.tool_use_id, 'tool_result.tool_use_id', 200);
-        results.push({ role: 'tool', tool_call_id: id, content: textOfBlocks(block.content, 'tool_result.content') });
+        results.push(`Tool result for call ${id}:\\n${textOfBlocks(block.content, 'tool_result.content')}`);
       } else if (block.type === 'image' || block.type === 'document') {
         throw new ApiError(400, 'unsupported_content', 'Anthropic image and document blocks are not supported on this surface.');
       } else {
@@ -284,8 +283,8 @@ function normalizeMessages(messages) {
       if (calls.length > 0) assistant.tool_calls = calls.slice(0, MAX_TOOL_CALLS);
       normalized.push(assistant);
     } else if (results.length > 0) {
-      normalized.push(...results);
-      if (text.length > 0) normalized.push({ role: 'user', content: text.join('') });
+      const userContent = [...results, ...(text.length > 0 ? [text.join('')] : [])].join('\\n\\n');
+      normalized.push({ role: 'user', content: userContent });
     } else {
       normalized.push({ role: 'user', content: text.join('') });
     }
