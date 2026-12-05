@@ -71,6 +71,16 @@ function failure(error) {
     return { status: 503, body: 'api_error', message: `${error.message}. The model list cannot be read, so the request cannot be routed.` };
   }
   if (error instanceof UpstreamError) {
+    // DeepAI returns this specific HTTP 400 when the serialized conversation exceeds
+    // the selected model's context window. Preserve it as a client error instead of
+    // disguising it as a generic gateway 502.
+    if (/conversation exceeds the context window|context window.{0,40}(exceed|limit)|compact it to continue/i.test(error.message)) {
+      return {
+        status: 400,
+        body: 'invalid_request_error',
+        message: 'DeepAI rejected this conversation because it exceeds the model context window. Start a fresh Claude Code session or reduce the conversation context, then retry.',
+      };
+    }
     switch (error.code) {
       case 'AUTH': return { status: 502, body: 'api_error', message: 'The gateway could not authenticate with DeepAI.' };
       case 'RATE_LIMIT': return { status: 429, body: 'rate_limit_error', message: 'DeepAI is rate limiting this gateway. Try again shortly.' };
@@ -80,7 +90,7 @@ function failure(error) {
       case 'ABORTED': return { status: 499, body: 'api_error', message: 'The client closed the request.' };
       case 'TRANSPORT': return { status: 502, body: 'api_error', message: 'The gateway could not reach DeepAI.' };
       case 'NO_KEY': return { status: 503, body: 'api_error', message: 'This gateway has no DeepAI credentials configured.' };
-      default: return { status: 502, body: 'api_error', message: 'DeepAI returned an error.' };
+      default: return { status: 502, body: 'api_error', message: error.message || 'DeepAI returned an error.' };
     }
   }
   return { status: 500, body: 'api_error', message: 'The gateway hit an unexpected error.' };
