@@ -239,7 +239,7 @@ function normalizeMessages(messages) {
     // Be tolerant of adapters that put system/developer/other non-assistant
     // messages inside messages[]. Anthropic's wire format only has user/assistant;
     // the top-level system prompt is handled separately by validateBody().
-    const role = role === 'assistant' ? 'assistant' : 'user';
+    const role = message.role === 'assistant' ? 'assistant' : 'user';
     const content = message.content;
     if (typeof content === 'string') { normalized.push({ role, content }); continue; }
     if (!Array.isArray(content)) throw new ApiError(400, 'invalid_request_error', 'Message content must be a string or an array of blocks.');
