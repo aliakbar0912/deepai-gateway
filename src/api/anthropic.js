@@ -337,8 +337,37 @@ function openAIMessages(input) {
   return [...messages, ...input.messages];
 }
 
-function estimatePromptTokens(messages) {
-  return Math.max(1, Math.ceil(JSON.stringify(messages).length / 4));
+function estimatePromptTokens(messages, tools = []) {
+  // Include tool schemas in the input estimate: Claude Code can send a large MCP
+  // catalogue even when the visible conversation is short. A 3:1 character ratio
+  // is deliberately conservative for code, JSON schemas and escaped content.
+  const serialized = JSON.stringify({ messages, tools });
+  return Math.max(1, Math.ceil(serialized.length / 3));
+}
+
+/**
+ * Keep the requested output inside the model's advertised total context window.
+ * Anthropic clients commonly request a large max_tokens value; forwarding it
+ * unchanged can make input + output exceed a smaller model window.
+ */
+function outputBudget(model, requested, promptTokens) {
+  const modelMaximum = Number.isSafeInteger(model.maxTokens) && model.maxTokens > 0
+    ? model.maxTokens
+    : MAX_TOKENS;
+  if (!Number.isSafeInteger(model.contextWindow) || model.contextWindow <= 0) {
+    return Math.min(requested, modelMaximum);
+  }
+  // Leave room for tokenizer-estimation error and provider-side framing.
+  const safetyReserve = Math.min(2_048, Math.max(256, Math.floor(model.contextWindow * 0.01)));
+  const available = model.contextWindow - promptTokens - safetyReserve;
+  if (available < 1) {
+    throw new ApiError(
+      400,
+      'invalid_request_error',
+      `The estimated input (${promptTokens.toLocaleString('en-US')} tokens, including tools) leaves no output space in this model's ${model.contextWindow.toLocaleString('en-US')}-token context window. Reduce the conversation or tool definitions.`,
+    );
+  }
+  return Math.max(1, Math.min(requested, modelMaximum, available));
 }
 
 function estimateOutputTokens(characters) {
@@ -454,7 +483,11 @@ export function anthropicRouter(db, options = {}) {
         throw new ApiError(403, 'permission_error', `This API key may not use \`${model.id}\`.`);
       }
       const messages = openAIMessages(input);
-      promptTokens = estimatePromptTokens(messages);
+      promptTokens = estimatePromptTokens(messages, input.tools);
+      const maxTokens = outputBudget(model, input.maxTokens, promptTokens);
+      if (maxTokens < input.maxTokens) {
+        log(`messages output budget clamped for ${model.id}: requested ${input.maxTokens}, forwarding ${maxTokens} (input estimate ${promptTokens}, context ${model.contextWindow ?? 'unknown'})`);
+      }
       const usesResponses = model.api === 'openai-responses';
       const params = {
         apiKey: auth.account.apiKey,
@@ -462,7 +495,7 @@ export function anthropicRouter(db, options = {}) {
         messages,
         tools: input.tools,
         toolChoice: input.toolChoice,
-        maxTokens: input.maxTokens,
+        maxTokens,
         temperature: input.temperature,
         topP: input.topP,
         stop: input.stop,
