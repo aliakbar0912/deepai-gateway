@@ -26,8 +26,8 @@ import { REQUEST_BODY_LIMIT } from '../limits.js';
 import { keyUsage, record } from '../usage.js';
 
 const MAX_MESSAGES = 400;
-const MAX_TOOLS = 128;
-const MAX_TOOL_CALLS = 64;
+const MAX_TOOLS = 2_000;
+const MAX_TOOL_CALLS = 640;
 const MAX_TOKENS = 131_072;
 const TOOL_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -223,6 +223,20 @@ function normalizeMessages(messages) {
   const normalized = [];
   for (const message of messages) {
     if (message === null || typeof message !== 'object') throw new ApiError(400, 'invalid_request_error', 'Every message must be an object.');
+
+    // Some Claude Code provider adapters send tool outputs as OpenAI-style
+    // { role: "tool", tool_call_id, content } messages even on the Anthropic
+    // Messages endpoint. Translate those into the OpenAI tool-result shape
+    // used by the upstream instead of rejecting the whole conversation.
+    if (message.role === 'tool') {
+      const id = requireString(message.tool_call_id ?? message.tool_use_id, 'tool_call_id', 200);
+      const result = typeof message.content === 'string'
+        ? message.content
+        : textOfBlocks(message.content, 'tool_result.content');
+      normalized.push({ role: 'tool', tool_call_id: id, content: result });
+      continue;
+    }
+
     if (message.role !== 'user' && message.role !== 'assistant') {
       throw new ApiError(400, 'invalid_request_error', 'Anthropic messages must have role "user" or "assistant".');
     }
