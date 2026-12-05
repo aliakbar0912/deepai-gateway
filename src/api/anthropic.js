@@ -156,10 +156,19 @@ function normalizeSystem(system) {
 
 function normalizeAnthropicTools(tools) {
   if (tools === undefined || tools === null) return [];
-  if (!Array.isArray(tools) || tools.length > MAX_TOOLS) {
-    throw new ApiError(400, 'invalid_request_error', `\`tools\` must be an array of at most ${MAX_TOOLS} entries.`);
+  if (!Array.isArray(tools)) {
+    throw new ApiError(400, 'invalid_request_error', '`tools` must be an array.');
   }
-  return tools.map((tool) => {
+
+  // DeepAI's Anthropic-compatible upstream accepts at most 128 tools. Claude Code
+  // can advertise more when several MCP servers are enabled, so cap the forwarded
+  // list instead of rejecting the entire request. Keep the first 128 in stable order.
+  const acceptedTools = tools.slice(0, MAX_TOOLS);
+  if (tools.length > MAX_TOOLS) {
+    console.warn(`[deepai-gateway] tools capped: forwarding ${MAX_TOOLS} of ${tools.length} tools`);
+  }
+
+  return acceptedTools.map((tool) => {
     if (tool === null || typeof tool !== 'object' || typeof tool.name !== 'string') {
       throw new ApiError(400, 'invalid_request_error', 'Every tool needs a name and an input_schema.');
     }
